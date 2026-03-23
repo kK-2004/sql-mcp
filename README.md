@@ -467,9 +467,10 @@ node ./node_modules/@kk-2004/sql-mcp-server/server.js --mode=sqlite --db-path=/p
 |------|------|
 | `db_connect` | 连接数据库并验证连接 |
 | `db_describe_schema` | 查看表结构 |
-| `db_query` | 查询数据（SELECT） |
-| `db_insert` | 插入数据（INSERT） |
-| `db_delete` | 删除数据（DELETE） |
+| `db_query` | 查询数据（SELECT），支持 JOIN、GROUP BY、聚合函数、高级 WHERE |
+| `db_insert` | 插入数据（INSERT），支持批量插入 |
+| `db_update` | 更新数据（UPDATE） |
+| `db_delete` | 删除数据（DELETE），支持高级 WHERE 条件 |
 
 ---
 

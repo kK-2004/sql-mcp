@@ -2,18 +2,17 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { toErrorResult, toTextResult } from "./results.js";
 import { toolDefinitions } from "./tools.js";
 import { IDENTIFIER_RE } from "./constants.js";
+import {
+  assertAllowedTable,
+  buildSelectQuery,
+  buildInsertQuery,
+  buildUpdateQuery,
+  buildDeleteQuery
+} from "./sql-utils.js";
 
 function assertIdentifier(name, label) {
   if (!IDENTIFIER_RE.test(name)) {
     throw new Error(`${label} '${name}' is invalid`);
-  }
-}
-
-function assertAllowedTable(table, config) {
-  assertIdentifier(table, "table");
-  if (config.allowedTables.has("*")) return;
-  if (!config.allowedTables.has(table)) {
-    throw new Error(`table '${table}' is not in ALLOWED_TABLES`);
   }
 }
 
@@ -68,6 +67,33 @@ export function registerToolHandlers({ server, adapter, config }) {
           ? Math.max(1, Math.min(limit, config.maxLimit))
           : config.defaultLimit;
 
+        // Check if using enhanced features (joins, groupBy, aggregates, etc.)
+        const useEnhanced = args.joins?.length > 0 ||
+                           args.groupBy?.length > 0 ||
+                           args.aggregates?.length > 0 ||
+                           args.having ||
+                           (args.where && hasOperators(args.where));
+
+        if (useEnhanced) {
+          // Use enhanced query builder
+          const { sql, values } = buildSelectQuery({
+            table,
+            columns: args.columns,
+            aggregates: args.aggregates,
+            where: args.where,
+            joins: args.joins,
+            groupBy: args.groupBy,
+            having: args.having,
+            orderBy: args.orderBy,
+            limit: safeLimit,
+            config
+          });
+
+          const result = await adapter.executeSql(sql, values);
+          return toTextResult({ rows: result.rows, rowCount: result.rows?.length ?? 0 });
+        }
+
+        // Legacy path for simple queries
         const result = await adapter.query(table, args.columns, args.where, args.orderBy, safeLimit);
         return toTextResult({ rows: result.rows, rowCount: result.rows?.length ?? 0 });
       }
@@ -78,11 +104,48 @@ export function registerToolHandlers({ server, adapter, config }) {
         const table = args.table;
         const data = args.data;
         assertAllowedTable(table, config);
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
-          throw new Error("data must be a non-empty object");
+
+        if (!data) {
+          throw new Error("data is required");
+        }
+
+        // Check if batch insert (array)
+        const isBatch = Array.isArray(data);
+        if (isBatch && data.length === 0) {
+          throw new Error("data array cannot be empty");
+        }
+        if (!isBatch && (typeof data !== "object" || data === null)) {
+          throw new Error("data must be an object or array of objects");
         }
 
         const result = await adapter.insert(table, data);
+        return toTextResult({
+          ...result,
+          batch: isBatch,
+          rowCount: isBatch ? data.length : 1
+        });
+      }
+
+      if (toolName === "db_update") {
+        if (!config.allowedMethods.has("update")) throw new Error("update is not allowed");
+
+        const table = args.table;
+        const set = args.set;
+        assertAllowedTable(table, config);
+
+        if (!set || typeof set !== "object" || Array.isArray(set)) {
+          throw new Error("set must be an object with fields to update");
+        }
+
+        const result = await adapter.update({
+          table,
+          set,
+          where: args.where,
+          orderBy: args.orderBy,
+          limit: args.limit,
+          config
+        });
+
         return toTextResult(result);
       }
 
@@ -92,6 +155,21 @@ export function registerToolHandlers({ server, adapter, config }) {
         const table = args.table;
         assertAllowedTable(table, config);
 
+        // Check if using enhanced WHERE operators
+        const useEnhanced = args.where && hasOperators(args.where);
+
+        if (useEnhanced) {
+          const result = await adapter.delete({
+            table,
+            where: args.where,
+            orderBy: args.orderBy,
+            limit: args.limit,
+            config
+          });
+          return toTextResult(result);
+        }
+
+        // Legacy path
         const result = await adapter.delete(table, args.where);
         return toTextResult(result);
       }
@@ -101,4 +179,27 @@ export function registerToolHandlers({ server, adapter, config }) {
       return toErrorResult(error instanceof Error ? error.message : String(error));
     }
   });
+}
+
+/**
+ * Check if WHERE conditions use advanced operators
+ * @param {Object} where - WHERE conditions
+ * @returns {boolean}
+ */
+function hasOperators(where) {
+  if (!where || typeof where !== "object") return false;
+
+  for (const value of Object.values(where)) {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      // Check for operator objects like { "gt": 18 }
+      const keys = Object.keys(value);
+      for (const key of keys) {
+        const opLower = key.toLowerCase();
+        if (["gt", "gte", "lt", "lte", "ne", "like", "not-like", "in", "not-in", "between", "isnull", "isnotnull", "subquery"].includes(opLower)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }

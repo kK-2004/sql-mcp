@@ -103,6 +103,25 @@ export class DatabaseAdapter {
   }
 
   /**
+   * Update rows in a table.
+   * @param {Object} params - Update parameters
+   * @returns {Promise<{affectedRows: number}>}
+   */
+  async update(params) {
+    throw new Error("update() must be implemented by subclass");
+  }
+
+  /**
+   * Execute raw SQL with parameterized values.
+   * @param {string} sql - SQL query
+   * @param {Array} values - Parameter values
+   * @returns {Promise<{rows: Array, rowCount: number, affectedRows?: number, insertId?: number}>}
+   */
+  async executeSql(sql, values = []) {
+    throw new Error("executeSql() must be implemented by subclass");
+  }
+
+  /**
    * Close the database connection and cleanup resources.
    * @returns {Promise<void>}
    */

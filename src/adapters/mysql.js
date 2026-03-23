@@ -1,12 +1,14 @@
 import mysql from "mysql2/promise";
 import { DatabaseAdapter } from "./base.js";
 import { IDENTIFIER_RE } from "../constants.js";
-
-function assertIdentifier(name, label) {
-  if (!IDENTIFIER_RE.test(name)) {
-    throw new Error(`${label} '${name}' is invalid`);
-  }
-}
+import {
+  buildSelectQuery,
+  buildInsertQuery,
+  buildUpdateQuery,
+  buildDeleteQuery,
+  assertIdentifier,
+  quoteIdentifier as quoteIdent
+} from "../sql-utils.js";
 
 export class MySQLAdapter extends DatabaseAdapter {
   #pool = null;
@@ -136,6 +138,68 @@ export class MySQLAdapter extends DatabaseAdapter {
     };
   }
 
+  /**
+   * Execute raw SQL with parameterized values
+   * @param {string} sql - SQL query
+   * @param {Array} values - Parameter values
+   * @returns {Promise<{rows: Array, rowCount: number, affectedRows?: number, insertId?: number}>}
+   */
+  async executeSql(sql, values = []) {
+    const pool = await this.#getPool();
+    const [result] = await pool.execute(sql, values);
+
+    // SELECT queries return rows array
+    if (Array.isArray(result)) {
+      return { rows: result, rowCount: result.length };
+    }
+
+    // INSERT/UPDATE/DELETE return result object
+    return {
+      rows: [],
+      rowCount: 0,
+      affectedRows: result.affectedRows,
+      insertId: result.insertId
+    };
+  }
+
+  /**
+   * Enhanced query with support for JOINs, GROUP BY, etc.
+   * @param {Object} params - Query parameters
+   */
+  async query(params) {
+    // Support legacy signature for backward compatibility
+    if (typeof params === "string") {
+      const table = params;
+      const columns = arguments[1];
+      const where = arguments[2];
+      const orderBy = arguments[3];
+      const limit = arguments[4];
+
+      return this.#legacyQuery(table, columns, where, orderBy, limit);
+    }
+
+    const { sql, values } = buildSelectQuery({
+      ...params,
+      config: this.config
+    });
+
+    const [rows] = await this.#getPool().then(pool => pool.query(sql, values));
+    return { rows, rowCount: Array.isArray(rows) ? rows.length : 0 };
+  }
+
+  async #legacyQuery(table, columns, where, orderBy, limit) {
+    const pool = await this.#getPool();
+    const selected = this.#parseColumns(columns ?? ["*"]);
+    const { sql: whereSql, values } = this.#buildWhere(where);
+    const orderBySql = this.#buildOrderBy(orderBy);
+
+    const safeLimit = Number.isFinite(limit) ? Math.max(1, limit) : this.config.defaultLimit;
+
+    const sql = `SELECT ${selected} FROM ${this.quoteIdentifier(table)}${whereSql}${orderBySql} LIMIT ?`;
+    const [rows] = await pool.query(sql, [...values, safeLimit]);
+    return { rows, rowCount: Array.isArray(rows) ? rows.length : 0 };
+  }
+
   #buildWhere(where) {
     if (!where) return { sql: "", values: [] };
     if (typeof where !== "object" || Array.isArray(where)) {
@@ -184,33 +248,14 @@ export class MySQLAdapter extends DatabaseAdapter {
       .join(", ");
   }
 
-  async query(table, columns, where, orderBy, limit) {
-    const pool = await this.#getPool();
-    const selected = this.#parseColumns(columns ?? ["*"]);
-    const { sql: whereSql, values } = this.#buildWhere(where);
-    const orderBySql = this.#buildOrderBy(orderBy);
-
-    const safeLimit = Number.isFinite(limit) ? Math.max(1, limit) : this.config.defaultLimit;
-
-    const sql = `SELECT ${selected} FROM ${this.quoteIdentifier(table)}${whereSql}${orderBySql} LIMIT ?`;
-    const [rows] = await pool.query(sql, [...values, safeLimit]);
-    return { rows, rowCount: Array.isArray(rows) ? rows.length : 0 };
-  }
-
+  /**
+   * Insert row(s) into table
+   * @param {string} table - Table name
+   * @param {Object|Array} data - Row data or array of rows
+   */
   async insert(table, data) {
+    const { sql, values } = buildInsertQuery(table, data);
     const pool = await this.#getPool();
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new Error("data must be a non-empty object");
-    }
-
-    const keys = Object.keys(data);
-    if (!keys.length) throw new Error("data cannot be empty");
-    for (const key of keys) assertIdentifier(key, "column");
-
-    const columnsSql = keys.map((k) => this.quoteIdentifier(k)).join(", ");
-    const placeholders = keys.map(() => "?").join(", ");
-    const values = keys.map((k) => data[k]);
-    const sql = `INSERT INTO ${this.quoteIdentifier(table)} (${columnsSql}) VALUES (${placeholders})`;
     const [result] = await pool.execute(sql, values);
 
     return {
@@ -219,7 +264,50 @@ export class MySQLAdapter extends DatabaseAdapter {
     };
   }
 
-  async delete(table, where) {
+  /**
+   * Update rows in table
+   * @param {Object} params - Update parameters
+   */
+  async update(params) {
+    const { sql, values } = buildUpdateQuery({
+      ...params,
+      config: this.config
+    });
+
+    const pool = await this.#getPool();
+    const [result] = await pool.execute(sql, values);
+
+    return { affectedRows: result.affectedRows };
+  }
+
+  /**
+   * Delete rows from table
+   * @param {Object|string} params - Delete parameters or table name (legacy)
+   */
+  async delete(params) {
+    // Support legacy signature
+    if (typeof params === "string") {
+      const table = params;
+      const where = arguments[1];
+      return this.#legacyDelete(table, where);
+    }
+
+    const { sql, values } = buildDeleteQuery({
+      ...params,
+      config: this.config
+    });
+
+    if (!params.where && !this.config.allowEmptyDelete) {
+      throw new Error("where is required for delete (set ALLOW_EMPTY_DELETE=true to override)");
+    }
+
+    const pool = await this.#getPool();
+    const [result] = await pool.execute(sql, values);
+
+    return { affectedRows: result.affectedRows };
+  }
+
+  async #legacyDelete(table, where) {
     const pool = await this.#getPool();
     const { sql: whereSql, values } = this.#buildWhere(where);
 
