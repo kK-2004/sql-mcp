@@ -43,6 +43,82 @@ All query tools now support advanced WHERE conditions:
 | `between` | Range | `{ "age": { "between": [18, 65] } }` |
 | `isnull` | Is NULL | `{ "deleted_at": { "isnull": true } }` |
 | `isnotnull` | Is NOT NULL | `{ "email": { "isnotnull": true } }` |
+
+## Subquery Support
+
+### IN / NOT IN Subquery
+```json
+{
+  "table": "users",
+  "where": {
+    "id": {
+      "subquery": {
+        "table": "orders",
+        "columns": ["user_id"],
+        "where": { "status": "completed" }
+      }
+    }
+  }
+}
+```
+
+**NOT IN:**
+```json
+{
+  "table": "users",
+  "where": {
+    "id": {
+      "not": true,
+      "subquery": {
+        "table": "banned_users",
+        "columns": ["user_id"]
+      }
+    }
+  }
+}
+```
+
+### Scalar Subquery with Comparison Operators
+Use subqueries that return a single value with comparison operators:
+
+**Greater than average:**
+```json
+{
+  "table": "employees",
+  "where": {
+    "salary": {
+      "gte": {
+        "subquery": {
+          "table": "employees",
+          "aggregates": [{ "func": "AVG", "column": "salary" }]
+        }
+      }
+    }
+  }
+}
+```
+
+**Less than max:**
+```json
+{
+  "table": "products",
+  "where": {
+    "price": {
+      "lt": {
+        "subquery": {
+          "table": "products",
+          "aggregates": [{ "func": "MAX", "column": "price" }]
+        }
+      }
+    }
+  }
+}
+```
+
+**Supported comparison operators with subquery:** `eq`, `ne`, `gt`, `gte`, `lt`, `lte`
+
+**Limitations:** Maximum subquery depth is 1.
+
 ## JOIN Support
 Query across multiple tables with JOIN.
 
@@ -61,6 +137,7 @@ Query across multiple tables with JOIN.
 }
 ```
 **Limitations:** Maximum 1 JOIN per query.
+
 ## GROUP BY and Aggregation
 Group results with aggregate functions.
 ```json
@@ -76,6 +153,7 @@ Group results with aggregate functions.
 }
 ```
 **Supported aggregates:** `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
+
 ## Batch Insert
 Insert multiple rows at once.
 ```json

@@ -128,6 +128,97 @@ describe("buildWhere", () => {
     assert.strictEqual(result.sql, " WHERE `id` IN (?, ?, ?)");
     assert.deepStrictEqual(result.values, [1, 2, 3]);
   });
+
+  it("should handle IN subquery", () => {
+    const result = buildWhere({
+      id: {
+        subquery: {
+          table: "orders",
+          columns: ["user_id"],
+          where: { status: "completed" }
+        }
+      }
+    });
+    assert.ok(result.sql.includes("`id` IN (SELECT `user_id` FROM `orders`"));
+    assert.ok(result.sql.includes("`status` = ?"));
+    assert.deepStrictEqual(result.values, ["completed"]);
+  });
+
+  it("should handle NOT IN subquery", () => {
+    const result = buildWhere({
+      id: {
+        not: true,
+        subquery: {
+          table: "banned_users",
+          columns: ["user_id"]
+        }
+      }
+    });
+    assert.ok(result.sql.includes("`id` NOT IN (SELECT `user_id` FROM `banned_users`)"));
+    assert.deepStrictEqual(result.values, []);
+  });
+
+  it("should handle comparison operator with subquery (gte)", () => {
+    const result = buildWhere({
+      age: {
+        gte: {
+          subquery: {
+            table: "users",
+            columns: [],
+            aggregates: [{ func: "AVG", column: "age" }]
+          }
+        }
+      }
+    }, 0, mockConfig);
+    assert.ok(result.sql.includes("`age` >= (SELECT AVG(`age`) FROM `users`)"));
+    assert.deepStrictEqual(result.values, []);
+  });
+
+  it("should handle comparison operator with subquery (gt)", () => {
+    const result = buildWhere({
+      price: {
+        gt: {
+          subquery: {
+            table: "products",
+            columns: ["price"],
+            where: { category: "premium" }
+          }
+        }
+      }
+    }, 0, mockConfig);
+    assert.ok(result.sql.includes("`price` > (SELECT `price` FROM `products`"));
+    assert.deepStrictEqual(result.values, ["premium"]);
+  });
+
+  it("should handle comparison operator with subquery (lt)", () => {
+    const result = buildWhere({
+      price: {
+        lt: {
+          subquery: {
+            table: "products",
+            columns: [],
+            aggregates: [{ func: "MAX", column: "price" }]
+          }
+        }
+      }
+    }, 0, mockConfig);
+    assert.ok(result.sql.includes("`price` < (SELECT MAX(`price`) FROM `products`)"));
+  });
+
+  it("should handle eq operator with subquery", () => {
+    const result = buildWhere({
+      total: {
+        eq: {
+          subquery: {
+            table: "orders",
+            columns: [],
+            aggregates: [{ func: "MAX", column: "amount" }]
+          }
+        }
+      }
+    }, 0, mockConfig);
+    assert.ok(result.sql.includes("`total` = (SELECT MAX(`amount`) FROM `orders`)"));
+  });
 });
 
 describe("buildJoin", () => {

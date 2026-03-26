@@ -195,7 +195,7 @@ function hasOperators(where) {
       const keys = Object.keys(value);
       for (const key of keys) {
         const opLower = key.toLowerCase();
-        if (["gt", "gte", "lt", "lte", "ne", "like", "not-like", "in", "not-in", "between", "isnull", "isnotnull", "subquery"].includes(opLower)) {
+        if (["eq", "ne", "gt", "gte", "lt", "lte", "like", "not-like", "in", "not-in", "between", "isnull", "isnotnull", "subquery"].includes(opLower)) {
           return true;
         }
       }

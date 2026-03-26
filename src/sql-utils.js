@@ -71,6 +71,11 @@ export function buildWhere(where, depth = 0, config = null) {
         const opLower = opKey.toLowerCase();
         const opValue = value[opKey];
 
+        // Skip special keys that are not operators
+        if (opLower === "not" || opLower === "subquery") {
+          continue;
+        }
+
         if (opLower === "isnull" || opLower === "isnotnull") {
           const sqlOp = OPERATORS[opLower];
           clauses.push(`${quoteIdentifier(key)} ${sqlOp}`);
@@ -90,8 +95,16 @@ export function buildWhere(where, depth = 0, config = null) {
           values.push(...opValue);
         } else if (OPERATORS[opLower]) {
           const sqlOp = OPERATORS[opLower];
-          clauses.push(`${quoteIdentifier(key)} ${sqlOp} ?`);
-          values.push(opValue);
+
+          // Check if the value is a subquery
+          if (opValue !== null && typeof opValue === "object" && !Array.isArray(opValue) && "subquery" in opValue) {
+            const subqueryResult = buildSubquery(opValue.subquery, depth, config);
+            clauses.push(`${quoteIdentifier(key)} ${sqlOp} ${subqueryResult.sql}`);
+            values.push(...subqueryResult.values);
+          } else {
+            clauses.push(`${quoteIdentifier(key)} ${sqlOp} ?`);
+            values.push(opValue);
+          }
         } else {
           throw new Error(`Unknown operator: ${opKey}`);
         }
